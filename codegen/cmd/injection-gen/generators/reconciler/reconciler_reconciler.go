@@ -236,7 +236,7 @@ func (g *reconcilerReconcilerGenerator) GenerateType(c *generator.Context, t *ty
 	sw.Do(reconcilerInterfaceFactory, m)
 	sw.Do(reconcilerNewReconciler, m)
 	sw.Do(reconcilerImplFactory, m)
-	if len(g.reconcilerClasses) > 1 {
+	if g.hasReconcilerClass {
 		sw.Do(reconcilerLookupClass, m)
 	}
 	if g.hasStatus {
@@ -249,12 +249,17 @@ func (g *reconcilerReconcilerGenerator) GenerateType(c *generator.Context, t *ty
 
 var reconcilerLookupClass = `
 func lookupClass(annotations map[string]string) (string, bool) {
+	{{- if eq (len .classes) 1}}
+	classValue, found := annotations[ClassAnnotationKey]
+	return classValue, found
+	{{- else}}
 	for _, key := range ClassAnnotationKeys {
-		 if val, ok := annotations[key]; ok {
-		   return val, true
-		 }
+		if val, ok := annotations[key]; ok {
+			return val, true
+		}
 	}
 	return "", false
+	{{- end}}
 }
 `
 
@@ -374,6 +379,11 @@ func NewReconciler(ctx {{.contextContext|raw}}, logger *{{.zapSugaredLogger|raw}
 					return err
 				}
 				for _, elt := range all {
+					{{- if .hasClass}}
+					if resourceClass, found := lookupClass(elt.GetAnnotations()); !found || resourceClass != classValue {
+						continue
+					}
+					{{- end}}
 					// TODO: Consider letting users specify a filter in options.
 					enq(bkt, {{.typesNamespacedName|raw}}{
 						Namespace: elt.GetNamespace(),
@@ -473,7 +483,7 @@ func (r *reconcilerImpl) Reconcile(ctx {{.contextContext|raw}}, key string) erro
 	}
 
 {{if len .classes | eq 1 }}
-	if classValue, found := original.GetAnnotations()[ClassAnnotationKey]; !found || classValue != r.classValue {
+	if classValue, found := lookupClass(original.GetAnnotations()); !found || classValue != r.classValue {
 		logger.Debugw("Skip reconciling resource, class annotation value does not match reconciler instance value.",
 			zap.String("classKey", ClassAnnotationKey),
 			zap.String("issue", classValue+"!="+r.classValue))

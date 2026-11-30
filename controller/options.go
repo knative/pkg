@@ -58,9 +58,9 @@ type Options struct {
 	// Concurrency - The number of workers to use when processing the controller's workqueue.
 	Concurrency int
 
-	// PromoteFilterFunc filters the objects that are enqueued when the reconciler is promoted to leader.
-	// Objects that pass the filter (return true) will be reconciled when a new leader is promoted.
-	// If no filter is specified, all objects will be reconciled.
+	// PromoteFilterFunc filters the objects enqueued on leader promotion.
+	// If nil, class-aware generated controllers enqueue only objects matching
+	// their configured class. Other generated controllers enqueue all objects.
 	PromoteFilterFunc func(obj interface{}) bool
 
 	// PromoteFunc is called when a reconciler is promoted for the given bucket
