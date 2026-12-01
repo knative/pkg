@@ -46,6 +46,20 @@ func newAutoTransport(v1, v2 http.RoundTripper) http.RoundTripper {
 	})
 }
 
+type singleAttemptKey struct{}
+
+// WithSingleAttemptDial makes a request using ctx dial at most once, bounded by
+// ctx's deadline. net/http detaches dials from request cancellation, so a
+// timed-out request otherwise leaves dialBackOffHelper retrying. Without a
+// deadline ctx is returned unchanged.
+func WithSingleAttemptDial(ctx context.Context) context.Context {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, singleAttemptKey{}, deadline)
+}
+
 const sleep = 30 * time.Millisecond
 
 var backOffTemplate = wait.Backoff{
@@ -111,18 +125,22 @@ func dialBackOffHelper(ctx context.Context, network, address string, bo wait.Bac
 		Timeout:   bo.Duration, // Initial duration.
 		KeepAlive: 5 * time.Second,
 	}
+	dial := func(ctx context.Context) (net.Conn, error) {
+		if tlsConf == nil {
+			return dialer.DialContext(ctx, network, address)
+		}
+		d := tls.Dialer{NetDialer: dialer, Config: tlsConf}
+		return d.DialContext(ctx, network, address)
+	}
+	if deadline, ok := ctx.Value(singleAttemptKey{}).(time.Time); ok {
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		dialer.Timeout = 0
+		return dial(ctx)
+	}
 	start := time.Now()
 	for {
-		var (
-			c   net.Conn
-			err error
-		)
-		if tlsConf == nil {
-			c, err = dialer.DialContext(ctx, network, address)
-		} else {
-			d := tls.Dialer{NetDialer: dialer, Config: tlsConf}
-			c, err = d.DialContext(ctx, network, address)
-		}
+		c, err := dial(ctx)
 		if err != nil {
 			var errNet net.Error
 			if errors.As(err, &errNet) && errNet.Timeout() {
