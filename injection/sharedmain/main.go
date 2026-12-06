@@ -340,7 +340,7 @@ func MainWithConfig(ctx context.Context, component string, cfg *rest.Config, cto
 			logger.Fatalw("Failed to create webhook", zap.Error(err))
 		}
 		eg.Go(func() error {
-			return wh.Run(ctx.Done())
+			return wh.Run(egCtx.Done())
 		})
 	}
 
@@ -353,13 +353,13 @@ func MainWithConfig(ctx context.Context, component string, cfg *rest.Config, cto
 	}
 	logger.Info("Starting controllers...")
 	eg.Go(func() error {
-		return controller.StartAll(ctx, controllers...)
+		return controller.StartAll(egCtx, controllers...)
 	})
 
 	// Setup default health checks to catch issues with cache sync etc.
 	if !healthProbesDisabled(ctx) {
 		eg.Go(func() error {
-			return injection.ServeHealthProbes(ctx, injection.HealthCheckDefaultPort)
+			return injection.ServeHealthProbes(egCtx, injection.HealthCheckDefaultPort)
 		})
 	}
 

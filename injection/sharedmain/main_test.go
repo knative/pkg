@@ -18,16 +18,25 @@ package sharedmain
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/zap/zapcore"
+	"k8s.io/client-go/rest"
 
 	"knative.dev/pkg/configmap"
+	"knative.dev/pkg/controller"
 	"knative.dev/pkg/injection"
 	"knative.dev/pkg/leaderelection"
 	"knative.dev/pkg/logging"
 	"knative.dev/pkg/observability"
+	"knative.dev/pkg/reconciler"
 )
 
 type startupWatcher struct {
@@ -62,6 +71,75 @@ func TestStartConfigMapWatcherForDrain(t *testing.T) {
 	case <-watcher.stop:
 	default:
 		t.Fatal("explicit stop did not stop watcher")
+	}
+}
+
+type leaderAwareReconciler struct {
+	reconciler.LeaderAwareFuncs
+}
+
+func (*leaderAwareReconciler) Reconcile(context.Context, string) error { return nil }
+
+func TestMainWithConfigReturnsOnControllerError(t *testing.T) {
+	t.Setenv("SYSTEM_NAMESPACE", "knative-testing")
+	t.Setenv("PROFILING_PORT", "0")
+
+	// The probe server is what kept MainWithConfig from returning. If it cannot
+	// bind its port, it fails too and the test would pass without the fix.
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", injection.HealthCheckDefaultPort))
+	if err != nil {
+		t.Skipf("probe port is in use: %v", err)
+	}
+	ln.Close()
+
+	// A minimal API server: the version check, missing config maps, and an
+	// empty config map watch.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			w.Write([]byte(`{"major":"1","minor":"99","gitVersion":"v1.99.0"}`))
+		case r.URL.Query().Get("watch") == "true":
+			w.Write([]byte(`{"type":"BOOKMARK","object":{"kind":"ConfigMap","apiVersion":"v1","metadata":{"resourceVersion":"1","annotations":{"k8s.io/initial-events-end":"true"}}}}` + "\n"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case strings.HasSuffix(r.URL.Path, "/configmaps"):
+			w.Write([]byte(`{"kind":"ConfigMapList","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	// leaseDuration not greater than renewDeadline makes building the elector,
+	// and so the controller, fail.
+	ctx := leaderelection.WithConfig(t.Context(), &leaderelection.Config{
+		Buckets:       1,
+		LeaseDuration: 10 * time.Second,
+		RenewDeadline: 40 * time.Second,
+		RetryPeriod:   2 * time.Second,
+	})
+	ctor := func(ctx context.Context, _ configmap.Watcher) *controller.Impl {
+		return controller.NewContext(ctx, &leaderAwareReconciler{}, controller.ControllerOptions{
+			WorkQueueName: "test",
+			Logger:        logging.FromContext(ctx),
+		})
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		MainWithConfig(ctx, "test", &rest.Config{Host: srv.URL}, ctor)
+	}()
+	// t.Context() is canceled before cleanup, so MainWithConfig returns even
+	// after a timeout; wait for it before the server closes.
+	t.Cleanup(func() { <-done })
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("MainWithConfig did not return after a controller failed")
 	}
 }
 
