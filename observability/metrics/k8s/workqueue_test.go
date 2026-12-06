@@ -21,6 +21,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestNewWorkqueueMetricsProvider(t *testing.T) {
@@ -79,4 +80,39 @@ func TestWorkqueueMetricsProviderHelpers(t *testing.T) {
 	if m := p.NewRetriesMetric("queue"); m == nil {
 		t.Error("NewRetriesMetric() returned nil")
 	}
+}
+
+func TestWorkDurationMetricDescription(t *testing.T) {
+	r := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(r))
+	p, err := NewWorkqueueMetricsProvider(WithMeterProvider(provider))
+	if err != nil {
+		t.Fatal("unexpected error", err)
+	}
+
+	p.NewWorkDurationMetric("queue").Observe(1)
+
+	var rm metricdata.ResourceMetrics
+	if err := r.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sm := range rm.ScopeMetrics {
+		if sm.Scope.Name != scopeName {
+			continue
+		}
+		for _, m := range sm.Metrics {
+			if m.Name != "kn.workqueue.process.duration" {
+				continue
+			}
+			if want := "How long in seconds processing an item from workqueue takes"; m.Description != want {
+				t.Errorf("Description = %q, want %q", m.Description, want)
+			}
+			if m.Unit != "s" {
+				t.Errorf("Unit = %q, want %q", m.Unit, "s")
+			}
+			return
+		}
+	}
+	t.Fatal("kn.workqueue.process.duration not recorded")
 }
