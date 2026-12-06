@@ -112,6 +112,71 @@ func TestLatencyMetric(t *testing.T) {
 }
 
 func TestResultMetric(t *testing.T) {
+	tests := []struct {
+		code string
+		want attribute.Set
+	}{{
+		code: "200",
+		want: attribute.NewSet(
+			semconv.ServerAddressKey.String("example.com"),
+			semconv.HTTPRequestMethodKey.String("GET"),
+			semconv.HTTPResponseStatusCodeKey.Int(200),
+		),
+	}, {
+		code: "404",
+		want: attribute.NewSet(
+			semconv.ServerAddressKey.String("example.com"),
+			semconv.HTTPRequestMethodKey.String("GET"),
+			semconv.HTTPResponseStatusCodeKey.Int(404),
+		),
+	}, {
+		// client-go reports "<error>" when the request got no response.
+		code: "<error>",
+		want: attribute.NewSet(
+			semconv.ServerAddressKey.String("example.com"),
+			semconv.HTTPRequestMethodKey.String("GET"),
+		),
+	}}
+
+	for _, tc := range tests {
+		t.Run(tc.code, func(t *testing.T) {
+			r := sdkmetric.NewManualReader()
+			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(r))
+			p, err := NewClientMetricProvider(WithMeterProvider(provider))
+			if err != nil {
+				t.Fatal("unexpected error", err)
+			}
+
+			m := p.RequestResultMetric()
+			if m == nil {
+				t.Fatal("unexpected nil result metric")
+			}
+
+			m.Increment(context.Background(), tc.code, "GET", "example.com")
+
+			metricstest.AssertMetrics(t, r,
+				metricstest.MetricsEqual(
+					scopeName,
+					metricdata.Metrics{
+						Name:        resultMetricName,
+						Unit:        "{item}",
+						Description: resultMetricDescription,
+						Data: metricdata.Sum[int64]{
+							IsMonotonic: true,
+							Temporality: metricdata.CumulativeTemporality,
+							DataPoints: []metricdata.DataPoint[int64]{{
+								Attributes: tc.want,
+								Value:      1,
+							}},
+						},
+					},
+				),
+			)
+		})
+	}
+}
+
+func TestLatencyMetricExplicitPort(t *testing.T) {
 	r := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(r))
 	p, err := NewClientMetricProvider(WithMeterProvider(provider))
@@ -119,33 +184,14 @@ func TestResultMetric(t *testing.T) {
 		t.Fatal("unexpected error", err)
 	}
 
-	m := p.RequestResultMetric()
-	if m == nil {
-		t.Fatal("unexpected nil result metric")
+	u, err := url.Parse("https://example.com:6443/path")
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	m.Increment(context.Background(), "200", "GET", "example.com")
+	p.RequestLatencyMetric().Observe(context.Background(), "GET", *u, time.Second)
 
 	metricstest.AssertMetrics(t, r,
-		metricstest.MetricsEqual(
-			scopeName,
-			metricdata.Metrics{
-				Name:        resultMetricName,
-				Unit:        "{item}",
-				Description: resultMetricDescription,
-				Data: metricdata.Sum[int64]{
-					IsMonotonic: true,
-					Temporality: metricdata.CumulativeTemporality,
-					DataPoints: []metricdata.DataPoint[int64]{{
-						Attributes: attribute.NewSet(
-							semconv.ServerAddressKey.String("example.com"),
-							semconv.HTTPRequestMethodKey.String("GET"),
-							semconv.HTTPResponseStatusCodeKey.Int(200),
-						),
-						Value: 1,
-					}},
-				},
-			},
-		),
+		metricstest.HasAttributes(scopeName, "http.client.request.duration", semconv.ServerPortKey.Int(6443)),
 	)
 }
