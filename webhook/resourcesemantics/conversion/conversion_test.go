@@ -590,7 +590,7 @@ func TestContextDecoration(t *testing.T) {
 	}
 
 	controller := NewConversionController(ctx, webhookPath, kinds, decorator)
-	r := controller.Reconciler.(*reconciler)
+	r := controller.Reconciler.(*conversionReconciler).reconciler
 	r.Convert(ctx, &apixv1.ConversionRequest{})
 
 	if !decoratorCalled {
@@ -626,5 +626,5 @@ func newConversionWithKinds(
 	})
 
 	controller := NewConversionController(ctx, webhookPath, kinds, nil)
-	return ctx, controller.Reconciler.(*reconciler)
+	return ctx, controller.Reconciler.(*conversionReconciler).reconciler
 }

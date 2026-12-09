@@ -23,16 +23,18 @@ import (
 	// Injection stuff
 	kubeclient "knative.dev/pkg/client/injection/kube/client"
 	vwhinformer "knative.dev/pkg/client/injection/kube/informers/admissionregistration/v1/validatingwebhookconfiguration"
+	vwhreconciler "knative.dev/pkg/client/injection/kube/reconciler/admissionregistration/v1/validatingwebhookconfiguration"
 	secretinformer "knative.dev/pkg/injection/clients/namespacedkube/informers/core/v1/secret"
 	"knative.dev/pkg/logging"
-	pkgreconciler "knative.dev/pkg/reconciler"
 
 	"k8s.io/apimachinery/pkg/types"
+	admissionlisters "k8s.io/client-go/listers/admissionregistration/v1"
 	"k8s.io/client-go/tools/cache"
 	"knative.dev/pkg/configmap"
 	"knative.dev/pkg/controller"
 	"knative.dev/pkg/system"
 	"knative.dev/pkg/webhook"
+	webhookinternal "knative.dev/pkg/webhook/internal"
 )
 
 // NewAdmissionController constructs a reconciler
@@ -52,18 +54,7 @@ func NewAdmissionController(
 		options.DisableNamespaceOwnership = *disableNamespaceOwnership
 	}
 
-	key := types.NamespacedName{Name: name}
-
 	wh := &reconciler{
-		LeaderAwareFuncs: pkgreconciler.LeaderAwareFuncs{
-			// Have this reconciler enqueue our singleton whenever it becomes leader.
-			PromoteFunc: func(bkt pkgreconciler.Bucket, enq func(pkgreconciler.Bucket, types.NamespacedName)) error {
-				enq(bkt, key)
-				return nil
-			},
-		},
-
-		key:  key,
 		path: path,
 
 		constructors:              make(map[string]reflect.Value),
@@ -71,7 +62,6 @@ func NewAdmissionController(
 		disableNamespaceOwnership: options.DisableNamespaceOwnership,
 
 		client:       client,
-		vwhlister:    vwhInformer.Lister(),
 		secretlister: secretInformer.Lister(),
 	}
 
@@ -79,24 +69,36 @@ func NewAdmissionController(
 		wh.registerConfig(configName, constructor)
 	}
 
-	const queueName = "ConfigMapWebhook"
-	c := controller.NewContext(ctx, wh, controller.ControllerOptions{WorkQueueName: queueName, Logger: logging.FromContext(ctx).Named(queueName)})
+	c := controller.NewContext(ctx, newAdmissionReconciler(ctx, name, wh, vwhInformer.Lister()),
+		controller.ControllerOptions{WorkQueueName: queueName, Logger: logging.FromContext(ctx).Named(queueName)})
+	handler := controller.HandleAll(c.EnqueueSentinel(types.NamespacedName{Name: name}))
 
 	// Reconcile when the named ValidatingWebhookConfiguration changes.
 	vwhInformer.Informer().AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: controller.FilterWithName(name),
-		// It doesn't matter what we enqueue because we will always Reconcile
-		// the named VWH resource.
-		Handler: controller.HandleAll(c.Enqueue),
+		Handler:    handler,
 	})
 
 	// Reconcile when the cert bundle changes.
 	secretInformer.Informer().AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: controller.FilterWithNameAndNamespace(system.Namespace(), wh.secretName),
-		// It doesn't matter what we enqueue because we will always Reconcile
-		// the named VWH resource.
-		Handler: controller.HandleAll(c.Enqueue),
+		Handler:    handler,
 	})
 
 	return c
+}
+
+const queueName = "ConfigMapWebhook"
+
+// admissionReconciler keeps the HTTP handler visible to sharedmain while
+// delegating Kubernetes reconciliation and leadership to the generated code.
+type admissionReconciler struct {
+	*webhookinternal.ResourceReconciler
+	*reconciler
+}
+
+func newAdmissionReconciler(ctx context.Context, name string, wh *reconciler, lister admissionlisters.ValidatingWebhookConfigurationLister) *admissionReconciler {
+	recorder := webhookinternal.EventRecorder(ctx, wh.client, queueName)
+	generated := vwhreconciler.NewReconciler(ctx, logging.FromContext(ctx), wh.client, lister, recorder, wh)
+	return &admissionReconciler{webhookinternal.NewResourceReconciler(generated, types.NamespacedName{Name: name}), wh}
 }

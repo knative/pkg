@@ -61,9 +61,8 @@ func TestReconcile(t *testing.T) {
 		certresources.MakeSecret = certresources.MakeSecretInternal
 	}()
 
-	// The key to use, which for this singleton reconciler doesn't matter (although the
-	// namespace matters for namespace validation).
-	key := system.Namespace() + "/does not matter"
+	secretKey := types.NamespacedName{Namespace: system.Namespace(), Name: secretName}
+	key := secretKey.String()
 
 	table := TableTest{{
 		Name:    "well formed secret exists",
@@ -139,15 +138,8 @@ func TestReconcile(t *testing.T) {
 	}}
 
 	table.Test(t, MakeFactory(func(ctx context.Context, listers *Listers, cmw configmap.Watcher) controller.Reconciler {
-		return &reconciler{
-			client:       kubeclient.Get(ctx),
-			secretlister: listers.GetSecretLister(),
-			key: types.NamespacedName{
-				Namespace: system.Namespace(),
-				Name:      secretName,
-			},
-			serviceName: serviceName,
-		}
+		wh := &reconciler{client: kubeclient.Get(ctx), serviceName: serviceName}
+		return newCertificateReconciler(ctx, secretKey, wh, listers.GetSecretLister())
 	}))
 }
 
@@ -167,18 +159,18 @@ func TestReconcileMakeSecretFailure(t *testing.T) {
 		certresources.MakeSecret = certresources.MakeSecretInternal
 	}()
 
-	// The key to use, which for this singleton reconciler doesn't matter (although the
-	// namespace matters for namespace validation).
-	key := system.Namespace() + "/does not matter"
+	secretKey := types.NamespacedName{Namespace: system.Namespace(), Name: secretName}
+	key := secretKey.String()
 
 	table := TableTest{{
 		Name:    "would return error, but not called",
 		Key:     key,
 		Objects: []runtime.Object{secret},
 	}, {
-		Name:    "malformed secret",
-		Key:     key,
-		WantErr: true,
+		Name:       "malformed secret",
+		Key:        key,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError this is an error`},
 		Objects: []runtime.Object{&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      secretName,
@@ -204,19 +196,13 @@ func TestReconcileMakeSecretFailure(t *testing.T) {
 				certresources.CACert:     []byte("present"),
 			},
 		}},
-		WantErr: true,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError this is an error`},
 	}}
 
 	table.Test(t, MakeFactory(func(ctx context.Context, listers *Listers, cmw configmap.Watcher) controller.Reconciler {
-		return &reconciler{
-			client:       kubeclient.Get(ctx),
-			secretlister: listers.GetSecretLister(),
-			key: types.NamespacedName{
-				Namespace: system.Namespace(),
-				Name:      secretName,
-			},
-			serviceName: serviceName,
-		}
+		wh := &reconciler{client: kubeclient.Get(ctx), serviceName: serviceName}
+		return newCertificateReconciler(ctx, secretKey, wh, listers.GetSecretLister())
 	}))
 }
 

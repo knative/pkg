@@ -80,7 +80,7 @@ var (
 
 func newNonRunningTestConfigValidationController(t *testing.T) (
 	kubeClient *fakekubeclientset.Clientset,
-	ac *reconciler,
+	ac webhook.AdmissionController,
 ) {
 	t.Helper()
 	// Create fake clients
@@ -90,13 +90,13 @@ func newNonRunningTestConfigValidationController(t *testing.T) (
 	return kubeClient, ac
 }
 
-func newTestConfigValidationController(t *testing.T) *reconciler {
+func newTestConfigValidationController(t *testing.T) webhook.AdmissionController {
 	ctx, _ := SetupFakeContext(t)
 	ctx = webhook.WithOptions(ctx, webhook.Options{
 		SecretName: "webhook-secret",
 	})
 	return NewAdmissionController(ctx, testConfigValidationName, testConfigValidationPath,
-		validations).Reconciler.(*reconciler)
+		validations).Reconciler.(webhook.AdmissionController)
 }
 
 func TestDeleteAllowedForConfigMap(t *testing.T) {

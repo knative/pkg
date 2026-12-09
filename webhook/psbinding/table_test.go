@@ -1085,6 +1085,82 @@ func TestNew(t *testing.T) {
 	}
 }
 
+func TestGeneratedBindingReconciler(t *testing.T) {
+	ctx, _ := SetupFakeContext(t)
+	const name = "binding-webhook"
+	const secretName = "webhook-secret"
+	ctx = webhook.WithOptions(ctx, webhook.Options{SecretName: secretName})
+	configuration := &admissionregistrationv1.MutatingWebhookConfiguration{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Webhooks: []admissionregistrationv1.MutatingWebhook{{
+			Name: name,
+			ClientConfig: admissionregistrationv1.WebhookClientConfig{
+				Service: &admissionregistrationv1.ServiceReference{Name: "webhook"},
+			},
+		}},
+	}
+	configurations := mwhinformer.Get(ctx).Informer().GetStore()
+	if err := configurations.Add(configuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretinformer.Get(ctx).Informer().GetStore().Add(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: system.Namespace(), Name: secretName},
+		Data:       map[string][]byte{certresources.CACert: []byte("present")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	listCalls := 0
+	c := NewAdmissionController(ctx, name, "/binding", func(context.Context, cache.ResourceEventHandler) ListAll {
+		return func() ([]Bindable, error) {
+			listCalls++
+			return nil, nil
+		}
+	}, nil)
+	if _, ok := c.Reconciler.(webhook.AdmissionController); !ok {
+		t.Fatalf("reconciler %T does not expose the admission handler", c.Reconciler)
+	}
+	if _, ok := c.Reconciler.(webhook.StatelessAdmissionController); ok {
+		t.Fatal("binding admission must wait for informer sync")
+	}
+	if err := c.Reconciler.Reconcile(ctx, name); err != nil {
+		t.Fatalf("reconciling on a follower: %v", err)
+	}
+	if err := configurations.Delete(configuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Reconciler.Reconcile(ctx, name); err != nil {
+		t.Fatalf("observing a missing configuration: %v", err)
+	}
+	if listCalls != 2 {
+		t.Errorf("binding lists = %d, want 2", listCalls)
+	}
+	client := kubeclient.Get(ctx)
+	if actions := client.Actions(); len(actions) != 0 {
+		t.Errorf("follower wrote to Kubernetes: %v", actions)
+	}
+	if err := configurations.Add(configuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Tracker().Add(configuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Reconciler.(pkgreconciler.LeaderAware).Promote(pkgreconciler.UniversalBucket(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Reconciler.Reconcile(ctx, name); err != nil {
+		t.Fatalf("reconciling on the leader: %v", err)
+	}
+	actions := client.Actions()
+	if len(actions) != 1 || !actions[0].Matches("update", "mutatingwebhookconfigurations") {
+		t.Fatalf("leader actions = %v, want one webhook update", actions)
+	}
+	updated := actions[0].(clientgotesting.UpdateAction).GetObject().(*admissionregistrationv1.MutatingWebhookConfiguration)
+	if got := string(updated.Webhooks[0].ClientConfig.CABundle); got != "present" {
+		t.Errorf("updated CA bundle = %q, want present", got)
+	}
+}
+
 func TestNewReconciler(t *testing.T) {
 	ctx, _ := SetupFakeContext(t)
 	ctx = webhook.WithOptions(ctx, webhook.Options{})

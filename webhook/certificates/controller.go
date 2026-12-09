@@ -24,13 +24,15 @@ import (
 	secretinformer "knative.dev/pkg/injection/clients/namespacedkube/informers/core/v1/secret"
 
 	"k8s.io/apimachinery/pkg/types"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	generated "knative.dev/pkg/client/injection/kube/reconciler/core/v1/secret"
 	"knative.dev/pkg/configmap"
 	"knative.dev/pkg/controller"
 	"knative.dev/pkg/logging"
-	pkgreconciler "knative.dev/pkg/reconciler"
 	"knative.dev/pkg/system"
 	"knative.dev/pkg/webhook"
+	webhookinternal "knative.dev/pkg/webhook/internal"
 )
 
 // NewController constructs a controller for materializing webhook certificates.
@@ -51,30 +53,26 @@ func NewController(
 	}
 
 	wh := &reconciler{
-		LeaderAwareFuncs: pkgreconciler.LeaderAwareFuncs{
-			// Enqueue the key whenever we become leader.
-			PromoteFunc: func(bkt pkgreconciler.Bucket, enq func(pkgreconciler.Bucket, types.NamespacedName)) error {
-				enq(bkt, key)
-				return nil
-			},
-		},
-		key:         key,
 		serviceName: options.ServiceName,
 
-		client:       client,
-		secretlister: secretInformer.Lister(),
+		client: client,
 	}
 
-	const queueName = "WebhookCertificates"
-	c := controller.NewContext(ctx, wh, controller.ControllerOptions{WorkQueueName: queueName, Logger: logging.FromContext(ctx).Named(queueName)})
+	c := controller.NewContext(ctx, newCertificateReconciler(ctx, key, wh, secretInformer.Lister()), controller.ControllerOptions{WorkQueueName: queueName, Logger: logging.FromContext(ctx).Named(queueName)})
 
 	// Reconcile when the cert bundle changes.
 	secretInformer.Informer().AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: controller.FilterWithNameAndNamespace(key.Namespace, key.Name),
-		// It doesn't matter what we enqueue because we will always Reconcile
-		// the named MWH resource.
-		Handler: controller.HandleAll(c.Enqueue),
+		Handler:    controller.HandleAll(c.Enqueue),
 	})
 
 	return c
+}
+
+const queueName = "WebhookCertificates"
+
+func newCertificateReconciler(ctx context.Context, key types.NamespacedName, wh *reconciler, lister corelisters.SecretLister) *webhookinternal.ResourceReconciler {
+	recorder := webhookinternal.EventRecorder(ctx, wh.client, queueName)
+	inner := generated.NewReconciler(ctx, logging.FromContext(ctx), wh.client, lister, recorder, wh)
+	return webhookinternal.NewResourceReconciler(inner, key)
 }
