@@ -149,6 +149,21 @@ var (
 
 // Reconcile implements controller.Reconciler
 func (ac *Reconciler) Reconcile(ctx context.Context, key string) error {
+	return ac.reconcile(ctx, func() (*admissionregistrationv1.MutatingWebhookConfiguration, error) {
+		if !ac.IsLeaderFor(sentinel) {
+			return nil, nil
+		}
+		return ac.MWHLister.Get(ac.Name)
+	})
+}
+
+func (ac *Reconciler) refreshIndex(ctx context.Context) error {
+	return ac.reconcile(ctx, func() (*admissionregistrationv1.MutatingWebhookConfiguration, error) {
+		return nil, nil
+	})
+}
+
+func (ac *Reconciler) reconcile(ctx context.Context, getWebhook func() (*admissionregistrationv1.MutatingWebhookConfiguration, error)) error {
 	// Look up the webhook secret, and fetch the CA cert bundle.
 	secret, err := ac.SecretLister.Secrets(system.Namespace()).Get(ac.SecretName)
 	if err != nil {
@@ -161,7 +176,7 @@ func (ac *Reconciler) Reconcile(ctx context.Context, key string) error {
 	}
 
 	// Reconcile the webhook configuration.
-	return ac.reconcileMutatingWebhook(ctx, caCert)
+	return ac.reconcileMutatingWebhook(ctx, caCert, getWebhook)
 }
 
 // Path implements AdmissionController
@@ -238,7 +253,7 @@ func (ac *Reconciler) Admit(ctx context.Context, request *admissionv1.AdmissionR
 	}
 }
 
-func (ac *Reconciler) reconcileMutatingWebhook(ctx context.Context, caCert []byte) error {
+func (ac *Reconciler) reconcileMutatingWebhook(ctx context.Context, caCert []byte, getWebhook func() (*admissionregistrationv1.MutatingWebhookConfiguration, error)) error {
 	// Build a deduplicated list of all of the GVKs we see.
 	gks := map[schema.GroupKind]sets.Set[string]{}
 
@@ -292,12 +307,12 @@ func (ac *Reconciler) reconcileMutatingWebhook(ctx context.Context, caCert []byt
 	// Update the index.
 	ib.build(&ac.index)
 
-	// After we've updated our indices, bail out unless we are the leader.
-	// Only the leader should be mutating the webhook.
-	if !ac.IsLeaderFor(sentinel) {
-		// We don't use controller.NewSkipKey here because we did do
-		// some amount of processing and the timing information may be
-		// useful.
+	// Followers refresh the index without modifying the webhook configuration.
+	configuredWebhook, err := getWebhook()
+	if err != nil {
+		return fmt.Errorf("error retrieving webhook: %w", err)
+	}
+	if configuredWebhook == nil {
 		return nil
 	}
 
@@ -330,10 +345,6 @@ func (ac *Reconciler) reconcileMutatingWebhook(ctx context.Context, caCert []byt
 		return lhs.Resources[0] < rhs.Resources[0]
 	})
 
-	configuredWebhook, err := ac.MWHLister.Get(ac.Name)
-	if err != nil {
-		return fmt.Errorf("error retrieving webhook: %w", err)
-	}
 	current := configuredWebhook.DeepCopy()
 
 	// Use the "Equivalent" match policy so that we don't need to enumerate versions for same-types.

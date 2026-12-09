@@ -26,19 +26,15 @@ import (
 	vwhreconciler "knative.dev/pkg/client/injection/kube/reconciler/admissionregistration/v1/validatingwebhookconfiguration"
 	secretinformer "knative.dev/pkg/injection/clients/namespacedkube/informers/core/v1/secret"
 	"knative.dev/pkg/logging"
-	pkgreconciler "knative.dev/pkg/reconciler"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes/scheme"
-	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	admissionlisters "k8s.io/client-go/listers/admissionregistration/v1"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/tools/record"
 	"knative.dev/pkg/configmap"
 	"knative.dev/pkg/controller"
 	"knative.dev/pkg/system"
 	"knative.dev/pkg/webhook"
+	webhookinternal "knative.dev/pkg/webhook/internal"
 )
 
 // NewAdmissionController constructs a reconciler
@@ -97,42 +93,12 @@ const queueName = "ConfigMapWebhook"
 // admissionReconciler keeps the HTTP handler visible to sharedmain while
 // delegating Kubernetes reconciliation and leadership to the generated code.
 type admissionReconciler struct {
-	controller.Reconciler
-	pkgreconciler.LeaderAware
+	*webhookinternal.ResourceReconciler
 	*reconciler
-	key types.NamespacedName
 }
 
 func newAdmissionReconciler(ctx context.Context, name string, wh *reconciler, lister admissionlisters.ValidatingWebhookConfigurationLister) *admissionReconciler {
-	recorder := controller.GetEventRecorder(ctx)
-	if recorder == nil {
-		broadcaster := record.NewBroadcaster(record.WithContext(ctx))
-		broadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: wh.client.CoreV1().Events("")})
-		recorder = broadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: queueName})
-	}
+	recorder := webhookinternal.EventRecorder(ctx, wh.client, queueName)
 	generated := vwhreconciler.NewReconciler(ctx, logging.FromContext(ctx), wh.client, lister, recorder, wh)
-	return &admissionReconciler{
-		Reconciler:  generated,
-		LeaderAware: generated.(pkgreconciler.LeaderAware),
-		reconciler:  wh,
-		key:         types.NamespacedName{Name: name},
-	}
-}
-
-func (r *admissionReconciler) Promote(bucket pkgreconciler.Bucket, enqueue func(pkgreconciler.Bucket, types.NamespacedName)) error {
-	// Promote the generated reconciler without resyncing unrelated webhooks.
-	if err := r.LeaderAware.Promote(bucket, nil); err != nil {
-		return err
-	}
-	if enqueue != nil {
-		enqueue(bucket, r.key)
-	}
-	return nil
-}
-
-func (r *admissionReconciler) Reconcile(ctx context.Context, key string) error {
-	if key != r.key.Name {
-		return nil
-	}
-	return r.Reconciler.Reconcile(ctx, key)
+	return &admissionReconciler{webhookinternal.NewResourceReconciler(generated, types.NamespacedName{Name: name}), wh}
 }

@@ -23,12 +23,9 @@ import (
 	"time"
 
 	"go.uber.org/zap"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
-	corelisters "k8s.io/client-go/listers/core/v1"
-	"knative.dev/pkg/controller"
 	"knative.dev/pkg/logging"
 	pkgreconciler "knative.dev/pkg/reconciler"
 	certresources "knative.dev/pkg/webhook/certificates/resources"
@@ -40,48 +37,20 @@ const (
 )
 
 type reconciler struct {
-	pkgreconciler.LeaderAwareFuncs
-
-	client       kubernetes.Interface
-	secretlister corelisters.SecretLister
-	key          types.NamespacedName
-	serviceName  string
+	client      kubernetes.Interface
+	serviceName string
 }
 
-var (
-	_ controller.Reconciler     = (*reconciler)(nil)
-	_ pkgreconciler.LeaderAware = (*reconciler)(nil)
-)
-
-// Reconcile implements controller.Reconciler
-func (r *reconciler) Reconcile(ctx context.Context, key string) error {
-	if r.IsLeaderFor(r.key) {
-		// only reconciler the certificate when we are leader.
-		return r.reconcileCertificate(ctx)
-	}
-	return controller.NewSkipKey(key)
-}
-
-func (r *reconciler) reconcileCertificate(ctx context.Context) error {
+// ReconcileKind populates or renews the pre-created webhook certificate Secret.
+func (r *reconciler) ReconcileKind(ctx context.Context, secret *corev1.Secret) pkgreconciler.Event {
 	logger := logging.FromContext(ctx)
 
-	secret, err := r.secretlister.Secrets(r.key.Namespace).Get(r.key.Name)
-	if apierrors.IsNotFound(err) {
-		// The secret should be created explicitly by a higher-level system
-		// that's responsible for install/updates.  We simply populate the
-		// secret information.
-		return nil
-	} else if err != nil {
-		logger.Errorf("Error accessing certificate secret %q: %v", r.key.Name, err)
-		return err
-	}
-
 	if _, haskey := secret.Data[certresources.ServerKey]; !haskey {
-		logger.Infof("Certificate secret %q is missing key %q", r.key.Name, certresources.ServerKey)
+		logger.Infof("Certificate secret %q is missing key %q", secret.Name, certresources.ServerKey)
 	} else if _, haskey := secret.Data[certresources.ServerCert]; !haskey {
-		logger.Infof("Certificate secret %q is missing key %q", r.key.Name, certresources.ServerCert)
+		logger.Infof("Certificate secret %q is missing key %q", secret.Name, certresources.ServerCert)
 	} else if _, haskey := secret.Data[certresources.CACert]; !haskey {
-		logger.Infof("Certificate secret %q is missing key %q", r.key.Name, certresources.CACert)
+		logger.Infof("Certificate secret %q is missing key %q", secret.Name, certresources.CACert)
 	} else {
 		// Check the expiration date of the certificate to see if it needs to be updated
 		cert, err := tls.X509KeyPair(secret.Data[certresources.ServerCert], secret.Data[certresources.ServerKey])
@@ -100,7 +69,7 @@ func (r *reconciler) reconcileCertificate(ctx context.Context) error {
 	secret = secret.DeepCopy()
 
 	// One of the secret's keys is missing, so synthesize a new one and update the secret.
-	newSecret, err := certresources.MakeSecret(ctx, r.key.Name, r.key.Namespace, r.serviceName)
+	newSecret, err := certresources.MakeSecret(ctx, secret.Name, secret.Namespace, r.serviceName)
 	if err != nil {
 		return err
 	}

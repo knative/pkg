@@ -30,7 +30,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgotesting "k8s.io/client-go/testing"
 
@@ -130,18 +129,19 @@ func TestReconcile(t *testing.T) {
 		},
 	}}
 
-	// The key to use, which for this singleton reconciler doesn't matter (although the
-	// namespace matters for namespace validation).
-	key := system.Namespace() + "/does not matter"
+	key := name
+	configured := &admissionregistrationv1.MutatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: name}}
 
 	table := TableTest{{
-		Name:    "no secret",
-		Key:     key,
-		WantErr: true,
+		Name:       "no secret",
+		Key:        key,
+		Objects:    []runtime.Object{configured},
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError secret "webhook-secret" not found`},
 	}, {
 		Name: "secret missing CA Cert",
 		Key:  key,
-		Objects: []runtime.Object{&corev1.Secret{
+		Objects: []runtime.Object{configured, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      secretName,
 				Namespace: system.Namespace(),
@@ -152,7 +152,8 @@ func TestReconcile(t *testing.T) {
 				// certresources.CACert:     []byte("missing"),
 			},
 		}},
-		WantErr: true,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError secret "webhook-secret" is missing "ca-cert.pem" key`},
 	}, {
 		Name:    "secret exists, but MWH does not",
 		Key:     key,
@@ -172,7 +173,8 @@ func TestReconcile(t *testing.T) {
 				}},
 			},
 		},
-		WantErr: true,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError missing service reference for webhook: foo.bar.baz`},
 	}, {
 		Name: "secret and MWH exist, missing other stuff",
 		Key:  key,
@@ -279,9 +281,10 @@ func TestReconcile(t *testing.T) {
 			},
 		}},
 	}, {
-		Name:    "failure updating MWH",
-		Key:     key,
-		WantErr: true,
+		Name:       "failure updating MWH",
+		Key:        key,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError failed to update webhook: inducing failure for update mutatingwebhookconfigurations`},
 		WithReactors: []clientgotesting.ReactionFunc{
 			InduceFailure("update", "mutatingwebhookconfigurations"),
 		},
@@ -449,21 +452,18 @@ func TestReconcile(t *testing.T) {
 	}}
 
 	table.Test(t, MakeFactory(func(ctx context.Context, listers *Listers, cmw configmap.Watcher) controller.Reconciler {
-		return &reconciler{
-			key: types.NamespacedName{
-				Name: name,
-			},
+		wh := &reconciler{
 			path: path,
 
 			handlers:  handlers,
 			callbacks: callbacks,
 
 			client:       kubeclient.Get(ctx),
-			mwhlister:    listers.GetMutatingWebhookConfigurationLister(),
 			secretlister: listers.GetSecretLister(),
 
 			secretName: secretName,
 		}
+		return newAdmissionReconciler(ctx, name, wh, listers.GetMutatingWebhookConfigurationLister(), "test-webhook")
 	}))
 }
 
