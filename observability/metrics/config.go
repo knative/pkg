@@ -28,6 +28,10 @@ const (
 	ProtocolHTTPProtobuf = "http/protobuf"
 	ProtocolPrometheus   = "prometheus"
 	ProtocolNone         = "none"
+
+	// DefaultCardinalityLimit is the default maximum number of datapoints per
+	// metric stream, matching OpenTelemetry's default.
+	DefaultCardinalityLimit = 2000
 )
 
 // Config provides a unified observability configuration which can be used to
@@ -38,6 +42,12 @@ type Config struct {
 	Protocol       string        `json:"protocol,omitempty"`
 	Endpoint       string        `json:"endpoint,omitempty"`
 	ExportInterval time.Duration `json:"exportInterval,omitempty"`
+
+	// CardinalityLimit is the maximum number of datapoints per metric stream.
+	// The default is DefaultCardinalityLimit. Zero or negative means unlimited.
+	// OTEL_GO_X_CARDINALITY_LIMIT takes precedence over this value.
+	// The default leaves the SDK's cardinality limit configuration unchanged.
+	CardinalityLimit int `json:"cardinalityLimit"`
 }
 
 func (c *Config) Validate() error {
@@ -65,7 +75,8 @@ func (c *Config) Validate() error {
 // DefaultConfig returns a configuration with default values set.
 func DefaultConfig() Config {
 	return Config{
-		Protocol: ProtocolNone,
+		Protocol:         ProtocolNone,
+		CardinalityLimit: DefaultCardinalityLimit,
 	}
 }
 
@@ -82,6 +93,7 @@ func NewFromMapWithPrefix(prefix string, m map[string]string) (Config, error) {
 		configmap.As(prefix+"metrics-protocol", &c.Protocol),
 		configmap.As(prefix+"metrics-endpoint", &c.Endpoint),
 		configmap.As(prefix+"metrics-export-interval", &c.ExportInterval),
+		configmap.As(prefix+"metrics-cardinality-limit", &c.CardinalityLimit),
 	)
 	if err != nil {
 		return c, err
