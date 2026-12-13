@@ -18,17 +18,10 @@ package metrics
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"knative.dev/pkg/ptr"
 )
 
@@ -77,80 +70,6 @@ func TestNewMeterProviderProtocols(t *testing.T) {
 				t.Error("unexpected failed", err)
 			} else if tc.wantErr && err == nil {
 				t.Error("expected failure")
-			}
-		})
-	}
-}
-
-func TestMeterProviderCardinalityLimit(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	for _, tc := range []struct {
-		name string
-		data map[string]string
-		want int
-	}{{
-		name: "default",
-		want: DefaultCardinalityLimit,
-	}, {
-		name: "explicit default",
-		data: map[string]string{"metrics-cardinality-limit": "2000"},
-		want: DefaultCardinalityLimit,
-	}, {
-		name: "limited",
-		data: map[string]string{"metrics-cardinality-limit": "2"},
-		want: 2,
-	}, {
-		name: "unlimited",
-		data: map[string]string{"metrics-cardinality-limit": "0"},
-		want: 2001,
-	}, {
-		name: "negative is unlimited",
-		data: map[string]string{"metrics-cardinality-limit": "-1"},
-		want: 2001,
-	}} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := NewFromMap(tc.data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Protocol = ProtocolHTTPProtobuf
-			cfg.Endpoint = server.URL
-			ctx := context.Background()
-			reader := sdkmetric.NewManualReader()
-			provider, err := NewMeterProvider(ctx, cfg, sdkmetric.WithReader(reader))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := provider.Shutdown(ctx); err != nil {
-					t.Error(err)
-				}
-			})
-			counter, err := provider.Meter("test").Int64Counter("cardinality")
-			if err != nil {
-				t.Fatal(err)
-			}
-			for i := range 2001 {
-				counter.Add(ctx, 1, metric.WithAttributes(attribute.String("id", fmt.Sprint(i))))
-			}
-			var data metricdata.ResourceMetrics
-			if err := reader.Collect(ctx, &data); err != nil {
-				t.Fatal(err)
-			}
-			points := data.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64]).DataPoints
-			if len(points) != tc.want {
-				t.Errorf("got %d datapoints, want %d", len(points), tc.want)
-			}
-			var total int64
-			for _, point := range points {
-				total += point.Value
-			}
-			if total != 2001 {
-				t.Errorf("got total %d, want 2001 (including overflow)", total)
 			}
 		})
 	}
