@@ -74,12 +74,22 @@ func TestCardinalityLimit(t *testing.T) {
 		name string
 		data map[string]string
 		want int
-	}{
-		{name: "default", want: 2000},
-		{name: "unlimited", data: map[string]string{"metrics-cardinality-limit": "0"}, want: 0},
-		{name: "negative is unlimited", data: map[string]string{"metrics-cardinality-limit": "-1"}, want: -1},
-		{name: "custom", data: map[string]string{"metrics-cardinality-limit": "5000"}, want: 5000},
-	} {
+	}{{
+		name: "default",
+		want: 2000,
+	}, {
+		name: "unlimited",
+		data: map[string]string{"metrics-cardinality-limit": "0"},
+		want: 0,
+	}, {
+		name: "negative is unlimited",
+		data: map[string]string{"metrics-cardinality-limit": "-1"},
+		want: -1,
+	}, {
+		name: "custom",
+		data: map[string]string{"metrics-cardinality-limit": "5000"},
+		want: 5000,
+	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := NewFromMap(tc.data)
 			if err != nil {
