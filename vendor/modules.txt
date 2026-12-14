@@ -220,8 +220,6 @@ go.opentelemetry.io/otel/propagation
 go.opentelemetry.io/otel/propagation/internal/hextable
 go.opentelemetry.io/otel/semconv/internal/metricpool
 go.opentelemetry.io/otel/semconv/v1.37.0
-go.opentelemetry.io/otel/semconv/v1.43.0
-go.opentelemetry.io/otel/semconv/v1.43.0/httpconv
 go.opentelemetry.io/otel/semconv/v1.45.0
 go.opentelemetry.io/otel/semconv/v1.45.0/goconv
 go.opentelemetry.io/otel/semconv/v1.45.0/httpconv
