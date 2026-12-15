@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"k8s.io/utils/ptr"
 )
 
 func TestNewFromMap(t *testing.T) {
@@ -81,15 +80,15 @@ func TestCardinalityLimit(t *testing.T) {
 	}, {
 		name: "unlimited",
 		data: map[string]string{"metrics-cardinality-limit": "0"},
-		want: ptr.To(0),
+		want: new(0),
 	}, {
 		name: "negative is unlimited",
 		data: map[string]string{"metrics-cardinality-limit": "-1"},
-		want: ptr.To(-1),
+		want: new(-1),
 	}, {
 		name: "custom",
 		data: map[string]string{"metrics-cardinality-limit": "5000"},
-		want: ptr.To(5000),
+		want: new(5000),
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := NewFromMap(tc.data)
@@ -113,7 +112,7 @@ func TestCardinalityLimitJSON(t *testing.T) {
 		want: `{}`,
 	}, {
 		name:  "unlimited",
-		limit: ptr.To(0),
+		limit: new(0),
 		want:  `{"cardinalityLimit":0}`,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,7 +150,7 @@ func TestNewFromMapWithPrefix(t *testing.T) {
 		Protocol:         ProtocolGRPC,
 		Endpoint:         "https://blah.example.com",
 		ExportInterval:   15 * time.Second,
-		CardinalityLimit: ptr.To(10000),
+		CardinalityLimit: new(10000),
 	}
 
 	if diff := cmp.Diff(want, got); diff != "" {
