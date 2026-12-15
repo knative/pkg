@@ -27,6 +27,23 @@ import (
 	"knative.dev/pkg/observability/tracing"
 )
 
+func TestConfigDeepCopy(t *testing.T) {
+	cfg := DefaultConfig()
+	if diff := cmp.Diff(cfg, cfg.DeepCopy()); diff != "" {
+		t.Fatalf("default config mismatch (-want +got): %s", diff)
+	}
+
+	cfg.Metrics.CardinalityLimit = new(0)
+	copied := cfg.DeepCopy()
+	if diff := cmp.Diff(cfg, copied); diff != "" {
+		t.Fatalf("config mismatch (-want +got): %s", diff)
+	}
+	*copied.Metrics.CardinalityLimit = 100
+	if *cfg.Metrics.CardinalityLimit != 0 {
+		t.Error("deep copy shares the cardinality limit pointer")
+	}
+}
+
 func TestConfigInContext(t *testing.T) {
 	want := DefaultConfig()
 	ctx := WithConfig(context.Background(), want)

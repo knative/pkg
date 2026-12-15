@@ -39,6 +39,8 @@ const (
 // manage Knative observability behavior.  Typically, this is extracted from a
 // Kubernetes ConfigMap during application startup, and accessed via the
 // GetConfig() method.
+//
+// +k8s:deepcopy-gen=true
 type Config struct {
 	Protocol       string        `json:"protocol,omitempty"`
 	Endpoint       string        `json:"endpoint,omitempty"`
