@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	configmap "knative.dev/pkg/configmap/parser"
@@ -44,10 +45,10 @@ type Config struct {
 	ExportInterval time.Duration `json:"exportInterval,omitempty"`
 
 	// CardinalityLimit is the maximum number of datapoints per metric stream.
-	// The default is DefaultCardinalityLimit. Zero or negative means unlimited.
+	// Nil leaves the SDK's default (DefaultCardinalityLimit) unchanged.
+	// An explicit zero or negative value means unlimited.
 	// OTEL_GO_X_CARDINALITY_LIMIT takes precedence over this value.
-	// The default leaves the SDK's cardinality limit configuration unchanged.
-	CardinalityLimit int `json:"cardinalityLimit"`
+	CardinalityLimit *int `json:"cardinalityLimit,omitempty"`
 }
 
 func (c *Config) Validate() error {
@@ -75,8 +76,7 @@ func (c *Config) Validate() error {
 // DefaultConfig returns a configuration with default values set.
 func DefaultConfig() Config {
 	return Config{
-		Protocol:         ProtocolNone,
-		CardinalityLimit: DefaultCardinalityLimit,
+		Protocol: ProtocolNone,
 	}
 }
 
@@ -93,7 +93,13 @@ func NewFromMapWithPrefix(prefix string, m map[string]string) (Config, error) {
 		configmap.As(prefix+"metrics-protocol", &c.Protocol),
 		configmap.As(prefix+"metrics-endpoint", &c.Endpoint),
 		configmap.As(prefix+"metrics-export-interval", &c.ExportInterval),
-		configmap.As(prefix+"metrics-cardinality-limit", &c.CardinalityLimit),
+		configmap.AsFunc(prefix+"metrics-cardinality-limit", &c.CardinalityLimit, func(raw string) (*int, error) {
+			limit, err := strconv.Atoi(raw)
+			if err != nil {
+				return nil, err
+			}
+			return &limit, nil
+		}),
 	)
 	if err != nil {
 		return c, err

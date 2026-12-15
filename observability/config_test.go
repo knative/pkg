@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"k8s.io/utils/ptr"
 	"knative.dev/pkg/observability/metrics"
 	"knative.dev/pkg/observability/runtime"
 	"knative.dev/pkg/observability/tracing"
@@ -78,7 +79,7 @@ func TestNewFromMap(t *testing.T) {
 			Protocol:         "grpc",
 			Endpoint:         "https://example.com",
 			ExportInterval:   10 * time.Second,
-			CardinalityLimit: 5000,
+			CardinalityLimit: ptr.To(5000),
 		},
 	}
 

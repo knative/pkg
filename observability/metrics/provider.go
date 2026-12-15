@@ -65,8 +65,8 @@ func NewMeterProvider(
 	}
 
 	opts = append(opts, sdkmetric.WithReader(reader))
-	if os.Getenv("OTEL_GO_X_CARDINALITY_LIMIT") == "" && cfg.CardinalityLimit != DefaultCardinalityLimit {
-		opts = append(opts, sdkmetric.WithCardinalityLimit(cfg.CardinalityLimit))
+	if os.Getenv("OTEL_GO_X_CARDINALITY_LIMIT") == "" && cfg.CardinalityLimit != nil {
+		opts = append(opts, sdkmetric.WithCardinalityLimit(*cfg.CardinalityLimit))
 	}
 	provider := sdkmetric.NewMeterProvider(opts...)
 

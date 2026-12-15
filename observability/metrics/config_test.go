@@ -17,10 +17,12 @@ limitations under the License.
 package metrics
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"k8s.io/utils/ptr"
 )
 
 func TestNewFromMap(t *testing.T) {
@@ -73,30 +75,62 @@ func TestCardinalityLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		data map[string]string
-		want int
+		want *int
 	}{{
 		name: "default",
-		want: 2000,
 	}, {
 		name: "unlimited",
 		data: map[string]string{"metrics-cardinality-limit": "0"},
-		want: 0,
+		want: ptr.To(0),
 	}, {
 		name: "negative is unlimited",
 		data: map[string]string{"metrics-cardinality-limit": "-1"},
-		want: -1,
+		want: ptr.To(-1),
 	}, {
 		name: "custom",
 		data: map[string]string{"metrics-cardinality-limit": "5000"},
-		want: 5000,
+		want: ptr.To(5000),
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := NewFromMap(tc.data)
 			if err != nil {
 				t.Fatal("unexpected error:", err)
 			}
-			if got.CardinalityLimit != tc.want {
-				t.Errorf("CardinalityLimit = %d, want %d", got.CardinalityLimit, tc.want)
+			if diff := cmp.Diff(tc.want, got.CardinalityLimit); diff != "" {
+				t.Errorf("CardinalityLimit mismatch (-want +got): %s", diff)
+			}
+		})
+	}
+}
+
+func TestCardinalityLimitJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit *int
+		want  string
+	}{{
+		name: "unset",
+		want: `{}`,
+	}, {
+		name:  "unlimited",
+		limit: ptr.To(0),
+		want:  `{"cardinalityLimit":0}`,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{CardinalityLimit: tc.limit}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.want {
+				t.Errorf("JSON = %s, want %s", data, tc.want)
+			}
+			var got Config
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(cfg, got); diff != "" {
+				t.Errorf("round trip mismatch (-want +got): %s", diff)
 			}
 		})
 	}
@@ -117,7 +151,7 @@ func TestNewFromMapWithPrefix(t *testing.T) {
 		Protocol:         ProtocolGRPC,
 		Endpoint:         "https://blah.example.com",
 		ExportInterval:   15 * time.Second,
-		CardinalityLimit: 10000,
+		CardinalityLimit: ptr.To(10000),
 	}
 
 	if diff := cmp.Diff(want, got); diff != "" {

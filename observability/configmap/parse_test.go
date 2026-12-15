@@ -23,6 +23,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
 
 	"knative.dev/pkg/observability"
 	"knative.dev/pkg/observability/metrics"
@@ -75,7 +76,7 @@ func TestParse(t *testing.T) {
 			Protocol:         "grpc",
 			Endpoint:         "https://example.com",
 			ExportInterval:   10 * time.Second,
-			CardinalityLimit: 5000,
+			CardinalityLimit: ptr.To(5000),
 		},
 	}
 
