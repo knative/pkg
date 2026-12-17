@@ -32,6 +32,8 @@ const (
 
 	// DefaultCardinalityLimit is the default maximum number of datapoints per
 	// metric stream, matching OpenTelemetry's default.
+	// TODO: Use the SDK's default constant once it is exported:
+	// https://github.com/open-telemetry/opentelemetry-go/issues/9855.
 	DefaultCardinalityLimit = 2000
 )
 
