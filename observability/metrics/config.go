@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	configmap "knative.dev/pkg/configmap/parser"
@@ -28,16 +29,30 @@ const (
 	ProtocolHTTPProtobuf = "http/protobuf"
 	ProtocolPrometheus   = "prometheus"
 	ProtocolNone         = "none"
+
+	// DefaultCardinalityLimit is the default maximum number of datapoints per
+	// metric stream, matching OpenTelemetry's default.
+	// TODO: Use the SDK's default constant once it is exported:
+	// https://github.com/open-telemetry/opentelemetry-go/issues/9855.
+	DefaultCardinalityLimit = 2000
 )
 
 // Config provides a unified observability configuration which can be used to
 // manage Knative observability behavior.  Typically, this is extracted from a
 // Kubernetes ConfigMap during application startup, and accessed via the
 // GetConfig() method.
+//
+// +k8s:deepcopy-gen=true
 type Config struct {
 	Protocol       string        `json:"protocol,omitempty"`
 	Endpoint       string        `json:"endpoint,omitempty"`
 	ExportInterval time.Duration `json:"exportInterval,omitempty"`
+
+	// CardinalityLimit is the maximum number of datapoints per metric stream.
+	// Nil leaves the SDK's default (DefaultCardinalityLimit) unchanged.
+	// An explicit zero or negative value means unlimited.
+	// OTEL_GO_X_CARDINALITY_LIMIT takes precedence over this value.
+	CardinalityLimit *int `json:"cardinalityLimit,omitempty"`
 }
 
 func (c *Config) Validate() error {
@@ -82,6 +97,13 @@ func NewFromMapWithPrefix(prefix string, m map[string]string) (Config, error) {
 		configmap.As(prefix+"metrics-protocol", &c.Protocol),
 		configmap.As(prefix+"metrics-endpoint", &c.Endpoint),
 		configmap.As(prefix+"metrics-export-interval", &c.ExportInterval),
+		configmap.AsFunc(prefix+"metrics-cardinality-limit", &c.CardinalityLimit, func(raw string) (*int, error) {
+			limit, err := strconv.Atoi(raw)
+			if err != nil {
+				return nil, err
+			}
+			return &limit, nil
+		}),
 	)
 	if err != nil {
 		return c, err

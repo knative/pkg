@@ -27,6 +27,23 @@ import (
 	"knative.dev/pkg/observability/tracing"
 )
 
+func TestConfigDeepCopy(t *testing.T) {
+	cfg := DefaultConfig()
+	if diff := cmp.Diff(cfg, cfg.DeepCopy()); diff != "" {
+		t.Fatalf("default config mismatch (-want +got): %s", diff)
+	}
+
+	cfg.Metrics.CardinalityLimit = new(0)
+	copied := cfg.DeepCopy()
+	if diff := cmp.Diff(cfg, copied); diff != "" {
+		t.Fatalf("config mismatch (-want +got): %s", diff)
+	}
+	*copied.Metrics.CardinalityLimit = 100
+	if *cfg.Metrics.CardinalityLimit != 0 {
+		t.Error("deep copy shares the cardinality limit pointer")
+	}
+}
+
 func TestConfigInContext(t *testing.T) {
 	want := DefaultConfig()
 	ctx := WithConfig(context.Background(), want)
@@ -48,14 +65,15 @@ func TestNoConfigInContext(t *testing.T) {
 
 func TestNewFromMap(t *testing.T) {
 	cm := map[string]string{
-		"tracing-protocol":        "grpc",
-		"tracing-endpoint":        "https://example.com",
-		"tracing-sampling-rate":   "1",
-		"runtime-profiling":       "enabled",
-		"runtime-export-interval": "15s",
-		"metrics-protocol":        "grpc",
-		"metrics-endpoint":        "https://example.com",
-		"metrics-export-interval": "10s",
+		"tracing-protocol":          "grpc",
+		"tracing-endpoint":          "https://example.com",
+		"tracing-sampling-rate":     "1",
+		"runtime-profiling":         "enabled",
+		"runtime-export-interval":   "15s",
+		"metrics-protocol":          "grpc",
+		"metrics-endpoint":          "https://example.com",
+		"metrics-export-interval":   "10s",
+		"metrics-cardinality-limit": "5000",
 	}
 
 	got, err := NewFromMap(cm)
@@ -74,9 +92,10 @@ func TestNewFromMap(t *testing.T) {
 			ExportInterval: 15 * time.Second,
 		},
 		Metrics: metrics.Config{
-			Protocol:       "grpc",
-			Endpoint:       "https://example.com",
-			ExportInterval: 10 * time.Second,
+			Protocol:         "grpc",
+			Endpoint:         "https://example.com",
+			ExportInterval:   10 * time.Second,
+			CardinalityLimit: new(5000),
 		},
 	}
 
