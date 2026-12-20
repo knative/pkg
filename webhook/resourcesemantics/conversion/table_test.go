@@ -24,6 +24,7 @@ import (
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgotesting "k8s.io/client-go/testing"
 	apixclient "knative.dev/pkg/client/injection/apiextensions/client/fake"
 	"knative.dev/pkg/configmap"
@@ -53,14 +54,20 @@ func TestReconcile(t *testing.T) {
 		},
 	}
 
+	configured := &apixv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: key}}
+	other := &apixv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: "other.crd.group.dev"}}
 	table := TableTest{{
-		Name:    "no secret",
-		Key:     key,
-		WantErr: true,
+		Name: "unconfigured CRD is ignored", Key: other.Name, Objects: []runtime.Object{other},
+	}, {
+		Name:       "no secret",
+		Key:        key,
+		Objects:    []runtime.Object{configured},
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError secret "webhook-secret" not found`},
 	}, {
 		Name: "secret missing CA Cert",
 		Key:  key,
-		Objects: []runtime.Object{&corev1.Secret{
+		Objects: []runtime.Object{configured, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      secretName,
 				Namespace: system.Namespace(),
@@ -71,14 +78,15 @@ func TestReconcile(t *testing.T) {
 				// certresources.CACert:     []byte("missing"),
 			},
 		}},
-		WantErr: true,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError secret "webhook-secret" is missing "ca-cert.pem" key`},
 	}, {
 		Name:    "secret exists, but CRD does not",
 		Key:     key,
 		Objects: []runtime.Object{secret},
 		WantErr: true,
 	}, {
-		Name: "secret and CRD exist, missing service reference",
+		Name: "webhook conversion strategy without webhook configuration",
 		Key:  key,
 		Objects: []runtime.Object{
 			secret,
@@ -87,11 +95,12 @@ func TestReconcile(t *testing.T) {
 					Name: key,
 				},
 				Spec: apixv1.CustomResourceDefinitionSpec{
-					Conversion: &apixv1.CustomResourceConversion{},
+					Conversion: &apixv1.CustomResourceConversion{Strategy: apixv1.WebhookConverter},
 				},
 			},
 		},
-		WantErr: true,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError custom resource "some.crd.group.dev" isn't configured for webhook conversion`},
 	}, {
 		Name: "secret and CRD exist, missing other stuff",
 		Key:  key,
@@ -193,9 +202,10 @@ func TestReconcile(t *testing.T) {
 			},
 		}},
 	}, {
-		Name:    "failed to update custom resource definition",
-		Key:     key,
-		WantErr: true,
+		Name:       "failed to update custom resource definition",
+		Key:        key,
+		WantErr:    true,
+		WantEvents: []string{`Warning InternalError failed to update webhook: inducing failure for update customresourcedefinitions`},
 		WithReactors: []clientgotesting.ReactionFunc{
 			InduceFailure("update", "customresourcedefinitions"),
 		},
@@ -278,13 +288,13 @@ func TestReconcile(t *testing.T) {
 	}}
 
 	table.Test(t, MakeFactory(func(ctx context.Context, listers *Listers, cmw configmap.Watcher) controller.Reconciler {
-		return &reconciler{
+		r := &reconciler{
 			kinds:        kinds,
 			path:         path,
 			secretName:   secretName,
 			secretLister: listers.GetSecretLister(),
-			crdLister:    listers.GetCustomResourceDefinitionLister(),
 			client:       apixclient.Get(ctx),
 		}
+		return newConversionReconciler(ctx, r, listers.GetCustomResourceDefinitionLister(), "test-webhook", types.NamespacedName{Name: key})
 	}))
 }

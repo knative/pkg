@@ -27,15 +27,15 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
-	admissionlisters "k8s.io/client-go/listers/admissionregistration/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 
+	vwhreconciler "knative.dev/pkg/client/injection/kube/reconciler/admissionregistration/v1/validatingwebhookconfiguration"
 	"knative.dev/pkg/configmap"
-	"knative.dev/pkg/controller"
 	"knative.dev/pkg/kmp"
 	"knative.dev/pkg/logging"
 	"knative.dev/pkg/ptr"
@@ -48,14 +48,11 @@ import (
 // reconciler implements the AdmissionController for ConfigMaps
 type reconciler struct {
 	webhook.StatelessAdmissionImpl
-	pkgreconciler.LeaderAwareFuncs
 
-	key          types.NamespacedName
 	path         string
 	constructors map[string]reflect.Value
 
 	client       kubernetes.Interface
-	vwhlister    admissionlisters.ValidatingWebhookConfigurationLister
 	secretlister corelisters.SecretLister
 
 	secretName                string
@@ -63,19 +60,15 @@ type reconciler struct {
 }
 
 var (
-	_ controller.Reconciler                = (*reconciler)(nil)
-	_ pkgreconciler.LeaderAware            = (*reconciler)(nil)
+	_ vwhreconciler.Interface              = (*reconciler)(nil)
+	_ pkgreconciler.OnDeletionInterface    = (*reconciler)(nil)
 	_ webhook.AdmissionController          = (*reconciler)(nil)
 	_ webhook.StatelessAdmissionController = (*reconciler)(nil)
 )
 
-// Reconcile implements controller.Reconciler
-func (ac *reconciler) Reconcile(ctx context.Context, key string) error {
+// ReconcileKind updates the configured webhook using the current CA certificate.
+func (ac *reconciler) ReconcileKind(ctx context.Context, configuredWebhook *admissionregistrationv1.ValidatingWebhookConfiguration) pkgreconciler.Event {
 	logger := logging.FromContext(ctx)
-
-	if !ac.IsLeaderFor(ac.key) {
-		return controller.NewSkipKey(key)
-	}
 
 	secret, err := ac.secretlister.Secrets(system.Namespace()).Get(ac.secretName)
 	if err != nil {
@@ -88,7 +81,12 @@ func (ac *reconciler) Reconcile(ctx context.Context, key string) error {
 		return fmt.Errorf("secret %q is missing %q key", ac.secretName, certresources.CACert)
 	}
 
-	return ac.reconcileValidatingWebhook(ctx, caCert)
+	return ac.reconcileValidatingWebhook(ctx, configuredWebhook, caCert)
+}
+
+// ObserveDeletion keeps a missing configuration retryable until it is restored.
+func (*reconciler) ObserveDeletion(_ context.Context, key types.NamespacedName) error {
+	return apierrors.NewNotFound(admissionregistrationv1.Resource("validatingwebhookconfigurations"), key.Name)
 }
 
 // Path implements AdmissionController
@@ -115,7 +113,7 @@ func (ac *reconciler) Admit(ctx context.Context, request *admissionv1.AdmissionR
 	}
 }
 
-func (ac *reconciler) reconcileValidatingWebhook(ctx context.Context, caCert []byte) error {
+func (ac *reconciler) reconcileValidatingWebhook(ctx context.Context, configuredWebhook *admissionregistrationv1.ValidatingWebhookConfiguration, caCert []byte) error {
 	logger := logging.FromContext(ctx)
 
 	ruleScope := admissionregistrationv1.NamespacedScope
@@ -131,11 +129,6 @@ func (ac *reconciler) reconcileValidatingWebhook(ctx context.Context, caCert []b
 			Scope:       &ruleScope,
 		},
 	}}
-
-	configuredWebhook, err := ac.vwhlister.Get(ac.key.Name)
-	if err != nil {
-		return fmt.Errorf("error retrieving webhook: %w", err)
-	}
 
 	webhook := configuredWebhook.DeepCopy()
 

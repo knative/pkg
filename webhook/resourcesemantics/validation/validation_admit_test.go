@@ -721,5 +721,5 @@ func newTestResourceAdmissionController(t *testing.T) webhook.AdmissionControlle
 		t.Error("Queue length was never 1")
 	}
 
-	return c.Reconciler.(*reconciler)
+	return c.Reconciler.(*admissionReconciler).reconciler
 }

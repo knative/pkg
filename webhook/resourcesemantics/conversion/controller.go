@@ -19,6 +19,7 @@ package conversion
 import (
 	"context"
 
+	apixlisters "k8s.io/apiextensions-apiserver/pkg/client/listers/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -26,12 +27,14 @@ import (
 	"knative.dev/pkg/apis"
 	apixclient "knative.dev/pkg/client/injection/apiextensions/client"
 	crdinformer "knative.dev/pkg/client/injection/apiextensions/informers/apiextensions/v1/customresourcedefinition"
+	generated "knative.dev/pkg/client/injection/apiextensions/reconciler/apiextensions/v1/customresourcedefinition"
+	kubeclient "knative.dev/pkg/client/injection/kube/client"
 	"knative.dev/pkg/controller"
 	secretinformer "knative.dev/pkg/injection/clients/namespacedkube/informers/core/v1/secret"
 	"knative.dev/pkg/logging"
-	pkgreconciler "knative.dev/pkg/reconciler"
 	"knative.dev/pkg/system"
 	"knative.dev/pkg/webhook"
+	webhookinternal "knative.dev/pkg/webhook/internal"
 )
 
 // ConvertibleObject defines the functionality our API types
@@ -111,17 +114,6 @@ func newController(ctx context.Context, optsFunc ...OptionFunc) *controller.Impl
 	}
 
 	r := &reconciler{
-		LeaderAwareFuncs: pkgreconciler.LeaderAwareFuncs{
-			// Have this reconciler enqueue our types whenever it becomes leader.
-			PromoteFunc: func(bkt pkgreconciler.Bucket, enq func(pkgreconciler.Bucket, types.NamespacedName)) error {
-				for _, gkc := range opts.kinds {
-					name := gkc.DefinitionName
-					enq(bkt, types.NamespacedName{Name: name})
-				}
-				return nil
-			},
-		},
-
 		kinds:       opts.kinds,
 		path:        opts.path,
 		secretName:  woptions.SecretName,
@@ -129,7 +121,6 @@ func newController(ctx context.Context, optsFunc ...OptionFunc) *controller.Impl
 
 		client:       client,
 		secretLister: secretInformer.Lister(),
-		crdLister:    crdInformer.Lister(),
 	}
 
 	logger := logging.FromContext(ctx)
@@ -138,7 +129,11 @@ func newController(ctx context.Context, optsFunc ...OptionFunc) *controller.Impl
 		const queueName = "ConversionWebhook"
 		controllerOptions = &controller.ControllerOptions{WorkQueueName: queueName, Logger: logger.Named(queueName)}
 	}
-	c := controller.NewContext(ctx, r, *controllerOptions)
+	keys := make([]types.NamespacedName, 0, len(opts.kinds))
+	for _, kind := range opts.kinds {
+		keys = append(keys, types.NamespacedName{Name: kind.DefinitionName})
+	}
+	c := controller.NewContext(ctx, newConversionReconciler(ctx, r, crdInformer.Lister(), controllerOptions.WorkQueueName, keys...), *controllerOptions)
 
 	// Reconciler when the named CRDs change.
 	for _, gkc := range opts.kinds {
@@ -159,4 +154,18 @@ func newController(ctx context.Context, optsFunc ...OptionFunc) *controller.Impl
 	}
 
 	return c
+}
+
+type conversionReconciler struct {
+	*webhookinternal.ResourceReconciler
+	*reconciler
+}
+
+func newConversionReconciler(ctx context.Context, r *reconciler, lister apixlisters.CustomResourceDefinitionLister, queueName string, keys ...types.NamespacedName) *conversionReconciler {
+	recorder := controller.GetEventRecorder(ctx)
+	if recorder == nil {
+		recorder = webhookinternal.EventRecorder(ctx, kubeclient.Get(ctx), queueName)
+	}
+	inner := generated.NewReconciler(ctx, logging.FromContext(ctx), r.client, lister, recorder, r)
+	return &conversionReconciler{webhookinternal.NewResourceReconciler(inner, keys...), r}
 }

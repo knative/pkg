@@ -24,15 +24,18 @@ import (
 	mwhinformer "knative.dev/pkg/client/injection/kube/informers/admissionregistration/v1/mutatingwebhookconfiguration"
 	secretinformer "knative.dev/pkg/injection/clients/namespacedkube/informers/core/v1/secret"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 	"knative.dev/pkg/apis/duck"
 	duckv1 "knative.dev/pkg/apis/duck/v1"
+	generated "knative.dev/pkg/client/injection/kube/reconciler/admissionregistration/v1/mutatingwebhookconfiguration"
 	"knative.dev/pkg/controller"
 	"knative.dev/pkg/logging"
 	pkgreconciler "knative.dev/pkg/reconciler"
 	"knative.dev/pkg/system"
 	"knative.dev/pkg/webhook"
+	webhookinternal "knative.dev/pkg/webhook/internal"
 )
 
 // Bindable is implemented by Binding resources whose subjects are PodSpecable
@@ -86,17 +89,14 @@ func NewAdmissionController(
 
 	// Construct the reconciler for the mutating webhook configuration.
 	wh := NewReconciler(name, path, options.SecretName, client, mwhInformer.Lister(), secretInformer.Lister(), withContext, reconcilerOptions...)
-	c := controller.NewContext(ctx, wh, controller.ControllerOptions{WorkQueueName: name, Logger: logging.FromContext(ctx).Named(name)})
-
-	// Enqueue a sentinel when we become leader.
-	wh.PromoteFunc = func(bkt pkgreconciler.Bucket, enq func(pkgreconciler.Bucket, types.NamespacedName)) error {
-		enq(bkt, sentinel)
-		return nil
-	}
-
-	// It doesn't matter what we enqueue because we will always Reconcile
-	// the named MWH resource.
-	handler := controller.HandleAll(c.EnqueueSentinel(sentinel))
+	key := types.NamespacedName{Name: name}
+	recorder := webhookinternal.EventRecorder(ctx, client, name)
+	// The generated reconciler owns leadership. The wrapper preserves the stateful
+	// HTTP admission handler alongside reconciliation of the named configuration.
+	inner := generated.NewReconciler(ctx, logging.FromContext(ctx), client, mwhInformer.Lister(), recorder, &bindingWebhook{binding: wh})
+	reconciler := &admissionReconciler{webhookinternal.NewResourceReconciler(inner, key), wh}
+	c := controller.NewContext(ctx, reconciler, controller.ControllerOptions{WorkQueueName: name, Logger: logging.FromContext(ctx).Named(name)})
+	handler := controller.HandleAll(c.EnqueueSentinel(key))
 
 	// Reconcile when the named MutatingWebhookConfiguration changes.
 	mwhInformer.Informer().AddEventHandler(cache.FilteringResourceEventHandler{
@@ -115,4 +115,29 @@ func NewAdmissionController(
 	wh.ListAll = gla(ctx, handler)
 
 	return c
+}
+
+type admissionReconciler struct {
+	*webhookinternal.ResourceReconciler
+	webhook.AdmissionController
+}
+
+// bindingWebhook excludes the legacy LeaderAware implementation from the typed
+// reconciler. NewReconciler still supports callers using the original API.
+type bindingWebhook struct {
+	binding *Reconciler
+}
+
+func (r *bindingWebhook) ReconcileKind(ctx context.Context, configuration *admissionregistrationv1.MutatingWebhookConfiguration) pkgreconciler.Event {
+	return r.binding.reconcile(ctx, func() (*admissionregistrationv1.MutatingWebhookConfiguration, error) {
+		return configuration, nil
+	})
+}
+
+func (r *bindingWebhook) ObserveKind(ctx context.Context, _ *admissionregistrationv1.MutatingWebhookConfiguration) pkgreconciler.Event {
+	return r.binding.refreshIndex(ctx)
+}
+
+func (r *bindingWebhook) ObserveDeletion(ctx context.Context, _ types.NamespacedName) error {
+	return r.binding.refreshIndex(ctx)
 }

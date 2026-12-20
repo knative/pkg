@@ -26,14 +26,13 @@ import (
 	"go.uber.org/zap"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
-	admissionlisters "k8s.io/client-go/listers/admissionregistration/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 
-	"knative.dev/pkg/controller"
 	"knative.dev/pkg/kmp"
 	"knative.dev/pkg/logging"
 	"knative.dev/pkg/ptr"
@@ -47,9 +46,7 @@ import (
 // reconciler implements the AdmissionController for resources
 type reconciler struct {
 	webhook.StatelessAdmissionImpl
-	pkgreconciler.LeaderAwareFuncs
 
-	key       types.NamespacedName
 	path      string
 	handlers  map[schema.GroupVersionKind]resourcesemantics.GenericCRD
 	callbacks map[schema.GroupVersionKind]Callback
@@ -57,7 +54,6 @@ type reconciler struct {
 	withContext func(context.Context) context.Context
 
 	client       kubernetes.Interface
-	vwhlister    admissionlisters.ValidatingWebhookConfigurationLister
 	secretlister corelisters.SecretLister
 
 	disallowUnknownFields     bool
@@ -66,8 +62,6 @@ type reconciler struct {
 }
 
 var (
-	_ controller.Reconciler                = (*reconciler)(nil)
-	_ pkgreconciler.LeaderAware            = (*reconciler)(nil)
 	_ webhook.AdmissionController          = (*reconciler)(nil)
 	_ webhook.StatelessAdmissionController = (*reconciler)(nil)
 )
@@ -77,13 +71,9 @@ func (ac *reconciler) Path() string {
 	return ac.path
 }
 
-// Reconcile implements controller.Reconciler
-func (ac *reconciler) Reconcile(ctx context.Context, key string) error {
+// ReconcileKind updates the webhook configuration using the current CA certificate.
+func (ac *reconciler) ReconcileKind(ctx context.Context, configuredWebhook *admissionregistrationv1.ValidatingWebhookConfiguration) pkgreconciler.Event {
 	logger := logging.FromContext(ctx)
-
-	if !ac.IsLeaderFor(ac.key) {
-		return controller.NewSkipKey(key)
-	}
 
 	// Look up the webhook secret, and fetch the CA cert bundle.
 	secret, err := ac.secretlister.Secrets(system.Namespace()).Get(ac.secretName)
@@ -97,10 +87,15 @@ func (ac *reconciler) Reconcile(ctx context.Context, key string) error {
 	}
 
 	// Reconcile the webhook configuration.
-	return ac.reconcileValidatingWebhook(ctx, caCert)
+	return ac.reconcileValidatingWebhook(ctx, configuredWebhook, caCert)
 }
 
-func (ac *reconciler) reconcileValidatingWebhook(ctx context.Context, caCert []byte) error {
+// ObserveDeletion keeps the configured webhook retryable while it is absent.
+func (*reconciler) ObserveDeletion(_ context.Context, key types.NamespacedName) error {
+	return apierrors.NewNotFound(admissionregistrationv1.Resource("validatingwebhookconfigurations"), key.Name)
+}
+
+func (ac *reconciler) reconcileValidatingWebhook(ctx context.Context, configuredWebhook *admissionregistrationv1.ValidatingWebhookConfiguration, caCert []byte) error {
 	logger := logging.FromContext(ctx)
 
 	rules := make([]admissionregistrationv1.RuleWithOperations, 0, len(ac.handlers)+len(ac.callbacks))
@@ -186,11 +181,6 @@ func (ac *reconciler) reconcileValidatingWebhook(ctx context.Context, caCert []b
 		}
 		return lhs.Resources[0] < rhs.Resources[0]
 	})
-
-	configuredWebhook, err := ac.vwhlister.Get(ac.key.Name)
-	if err != nil {
-		return fmt.Errorf("error retrieving webhook: %w", err)
-	}
 
 	current := configuredWebhook.DeepCopy()
 

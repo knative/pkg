@@ -960,7 +960,7 @@ func newTestResourceAdmissionController(t *testing.T) webhook.AdmissionControlle
 		ctx, testResourceValidationName, testResourceValidationPath,
 		handlers, func(ctx context.Context) context.Context {
 			return ctx
-		}, true, callbacks).Reconciler.(*reconciler)
+		}, true, callbacks).Reconciler.(*admissionReconciler).reconciler
 }
 
 func resourceCallback(ctx context.Context, uns *unstructured.Unstructured) error {
