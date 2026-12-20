@@ -101,7 +101,7 @@ func (l *latency) Observe(ctx context.Context, verb string, u url.URL, latency t
 	}
 
 	if portStr := u.Port(); portStr != "" {
-		if port, err := strconv.Atoi(portStr); err != nil {
+		if port, err := strconv.Atoi(portStr); err == nil {
 			serverPort = port
 		}
 	}
@@ -132,7 +132,7 @@ func (r *result) Increment(ctx context.Context, code string, method string, host
 			semconv.HTTPRequestMethodKey.String(strings.ToUpper(method)),
 			semconv.HTTPResponseStatusCodeKey.Int(200),
 		)
-	} else if c, err := strconv.Atoi(code); err != nil {
+	} else if c, err := strconv.Atoi(code); err == nil {
 		attrs = attribute.NewSet(
 			semconv.ServerAddressKey.String(host),
 			semconv.HTTPRequestMethodKey.String(strings.ToUpper(method)),
