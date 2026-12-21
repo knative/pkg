@@ -30,6 +30,7 @@ type (
 	RuntimeConfig = runtime.Config
 )
 
+// +k8s:deepcopy-gen=true
 type Config struct {
 	Tracing TracingConfig `json:"tracing"`
 	Metrics MetricsConfig `json:"metrics"`

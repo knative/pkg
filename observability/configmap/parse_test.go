@@ -44,14 +44,15 @@ func TestName(t *testing.T) {
 func TestParse(t *testing.T) {
 	cm := &corev1.ConfigMap{
 		Data: map[string]string{
-			"tracing-protocol":        "grpc",
-			"tracing-endpoint":        "https://example.com",
-			"tracing-sampling-rate":   "1",
-			"runtime-profiling":       "enabled",
-			"runtime-export-interval": "15s",
-			"metrics-protocol":        "grpc",
-			"metrics-endpoint":        "https://example.com",
-			"metrics-export-interval": "10s",
+			"tracing-protocol":          "grpc",
+			"tracing-endpoint":          "https://example.com",
+			"tracing-sampling-rate":     "1",
+			"runtime-profiling":         "enabled",
+			"runtime-export-interval":   "15s",
+			"metrics-protocol":          "grpc",
+			"metrics-endpoint":          "https://example.com",
+			"metrics-export-interval":   "10s",
+			"metrics-cardinality-limit": "5000",
 		},
 	}
 
@@ -71,9 +72,10 @@ func TestParse(t *testing.T) {
 			ExportInterval: 15 * time.Second,
 		},
 		Metrics: metrics.Config{
-			Protocol:       "grpc",
-			Endpoint:       "https://example.com",
-			ExportInterval: 10 * time.Second,
+			Protocol:         "grpc",
+			Endpoint:         "https://example.com",
+			ExportInterval:   10 * time.Second,
+			CardinalityLimit: new(5000),
 		},
 	}
 
