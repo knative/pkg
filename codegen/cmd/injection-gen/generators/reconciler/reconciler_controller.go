@@ -248,7 +248,9 @@ func NewImpl(ctx {{.contextContext|raw}}, r Interface{{if .hasClass}}, classValu
 						if ok := promoteFilterFunc(elt); !ok {
 							continue
 						}
-					}
+					}{{if .hasClass}} else if resourceClass, found := lookupClass(elt.GetAnnotations()); !found || resourceClass != classValue {
+						continue
+					}{{end}}
 					enq(bkt, {{.typesNamespacedName|raw}}{
 						Namespace: elt.GetNamespace(),
 						Name: elt.GetName(),
